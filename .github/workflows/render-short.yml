@@ -153,3 +153,17 @@ jobs:
           name: ${{ inputs.short_slug }}-1080p-short
           path: chunks/${{ inputs.short_slug }}_1080.mp4
           retention-days: 14
+      - name: Auto-upload finished MP4 to Google Drive (Rendered Shorts)
+        if: ${{ secrets.GDRIVE_UPLOAD_URL != '' }}
+        env:
+          GDRIVE_UPLOAD_URL: ${{ secrets.GDRIVE_UPLOAD_URL }}
+          GDRIVE_UPLOAD_KEY: ${{ secrets.GDRIVE_UPLOAD_KEY }}
+          FILENAME: ${{ inputs.short_slug }}_1080.mp4
+        working-directory: chunks
+        run: |
+          RESP=$(curl -sL -H "Content-Type: application/json" \
+            --data "{\"key\":\"$GDRIVE_UPLOAD_KEY\",\"filename\":\"$FILENAME\",\"mimeType\":\"video/mp4\"}" \
+            "$GDRIVE_UPLOAD_URL")
+            UPLOAD_URL=$(echo "$RESP" | node -e 'const d = JSON.parse(require("fs").readFileSync(0,"utf8")); if (!d.uploadUrl) { console.error("Apps Script response:", d); process.exit(1); } console.log(d.uploadUrl);')
+            curl -fSL -X PUT -H "Content-Type: video/mp4" --upload-file "$FILENAME" "$UPLOAD_URL" | head -c 300
+            echo "Uploaded $FILENAME to Google Drive Rendered Shorts!"
