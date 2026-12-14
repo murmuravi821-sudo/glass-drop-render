@@ -4,9 +4,21 @@ on:
   workflow_dispatch:
 
 jobs:
-  render:
+  render-chunk:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 180
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - part: 1
+            frames: "0-472"
+          - part: 2
+            frames: "473-945"
+          - part: 3
+            frames: "946-1418"
+          - part: 4
+            frames: "1419-1890"
 
     steps:
       - name: Checkout repository
@@ -30,39 +42,70 @@ jobs:
           npx remotion browser ensure
 
       - name: Verify TypeScript and camera/contact checks
+        if: matrix.part == 1
         working-directory: my-shorts
         run: |
           npx esbuild shorts/glass_drop/checks.ts --bundle --platform=node --outfile=out/gd_checks.cjs --log-level=error
           node out/gd_checks.cjs
 
-      - name: Render Full HD 1080x1920 30fps (all 1,891 animated frames)
+      - name: Render chunk ${{ matrix.part }}/4 (frames ${{ matrix.frames }})
         working-directory: my-shorts
         run: |
           mkdir -p out
-          npx remotion render shorts/glass_drop/index.ts GlassDrop out/glass_drop_en_1080_silent.mp4 \
+          npx remotion render shorts/glass_drop/index.ts GlassDrop "out/part_${{ matrix.part }}.mp4" \
+            --frames=${{ matrix.frames }} \
             --scale=1 \
             --crf=16 \
             --image-format=jpeg \
             --jpeg-quality=95 \
             --gl=swangle \
-            --concurrency=4 \
+            --concurrency=2 \
             --timeout=120000
 
-      - name: Mux pre-mixed -14.5 LUFS audio track
-        working-directory: my-shorts
+      - name: Upload chunk ${{ matrix.part }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: chunk-${{ matrix.part }}
+          path: my-shorts/out/part_${{ matrix.part }}.mp4
+          retention-days: 1
+
+  merge:
+    needs: render-chunk
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract pre-mixed audio track
         run: |
+          mkdir -p chunks
+          unzip -j -o glass_drop_github_bundle.zip "shorts/glass_drop/mix_en.m4a" -d chunks
+
+      - name: Download rendered chunks
+        uses: actions/download-artifact@v4
+        with:
+          pattern: chunk-*
+          path: chunks
+          merge-multiple: true
+
+      - name: Stitch all 4 chunks and mux -14.5 LUFS audio
+        working-directory: chunks
+        run: |
+          printf "file 'part_1.mp4'\nfile 'part_2.mp4'\nfile 'part_3.mp4'\nfile 'part_4.mp4'\n" > list.txt
           ffmpeg -y \
-            -i out/glass_drop_en_1080_silent.mp4 \
-            -i shorts/glass_drop/mix_en.m4a \
+            -f concat -safe 0 -i list.txt \
+            -i mix_en.m4a \
             -map 0:v:0 -map 1:a:0 \
             -c:v copy -c:a copy \
             -movflags +faststart -shortest \
-            out/glass_drop_en_1080.mp4
-          ls -lh out/glass_drop_en_1080.mp4
+            glass_drop_en_1080.mp4
+          ls -lh glass_drop_en_1080.mp4
 
       - name: Upload finished Full HD Short MP4
         uses: actions/upload-artifact@v4
         with:
           name: glass-drop-1080p-short
-          path: my-shorts/out/glass_drop_en_1080.mp4
+          path: chunks/glass_drop_en_1080.mp4
           retention-days: 14
