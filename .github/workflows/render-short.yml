@@ -161,9 +161,9 @@ jobs:
           FILENAME: ${{ inputs.short_slug }}_1080.mp4
         working-directory: chunks
         run: |
-          RESP=$(curl -sL -H "Content-Type: application/json" \
-            --data "{\"key\":\"$GDRIVE_UPLOAD_KEY\",\"filename\":\"$FILENAME\",\"mimeType\":\"video/mp4\"}" \
-            "$GDRIVE_UPLOAD_URL")
+         CLEAN_URL=$(printf '%s' "$GDRIVE_UPLOAD_URL" | grep -ioE 'https://[^])"[:space:]]+' | head -n 1 | sed 's/^https:/https:/I')
+         CLEAN_KEY=$(printf '%s' "$GDRIVE_UPLOAD_KEY" | tr -d '[:space:]`"\x27')
+         RESP=$(curl -sL -H "Content-Type: application/json" --data "{\"key\":\"$CLEAN_KEY\",\"filename\":\"$FILENAME\",\"mimeType\":\"video/mp4\"}" "$CLEAN_URL")
             UPLOAD_URL=$(echo "$RESP" | node -e 'const d = JSON.parse(require("fs").readFileSync(0,"utf8")); if (!d.uploadUrl) { console.error("Apps Script response:", d); process.exit(1); } console.log(d.uploadUrl);')
             curl -fSL -X PUT -H "Content-Type: video/mp4" --upload-file "$FILENAME" "$UPLOAD_URL" | head -c 300
             echo "Uploaded $FILENAME to Google Drive Rendered Shorts!"
