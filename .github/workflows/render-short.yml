@@ -1,38 +1,78 @@
-name: Render Glass Drop Short (Full HD 1080x1920 30fps)
+name: Render Cartoon Short (Universal Full HD 1080x1920 30fps)
 
 on:
   workflow_dispatch:
+    inputs:
+      drive_file_id:
+        description: "Google Drive File ID of the bundle .zip"
+        required: true
+        type: string
+      short_slug:
+        description: "Short folder name under shorts/ (e.g. glass_drop)"
+        required: true
+        default: "glass_drop"
+        type: string
+      composition_id:
+        description: "Remotion composition ID (e.g. GlassDrop)"
+        required: true
+        default: "GlassDrop"
+        type: string
+      audio_file:
+        description: "Pre-mixed audio filename in shorts/<slug>/ (e.g. mix_en.m4a)"
+        required: true
+        default: "mix_en.m4a"
+        type: string
+      total_frames:
+        description: "Total frame count (e.g. 1891)"
+        required: true
+        default: "1891"
+        type: string
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.split.outputs.matrix }}
+    steps:
+      - name: Split frames into 4 parallel chunks
+        id: split
+        env:
+          TOTAL_FRAMES: ${{ inputs.total_frames }}
+        run: |
+          node -e '
+            const total = parseInt(process.env.TOTAL_FRAMES, 10);
+            const n = 4;
+            const chunks = [];
+            for (let i = 0; i < n; i++) {
+              const start = Math.floor((i * total) / n);
+              const end = Math.floor(((i + 1) * total) / n) - 1;
+              chunks.push({ part: i + 1, frames: `${start}-${end}` });
+            }
+            const out = JSON.stringify({ include: chunks });
+            require("fs").appendFileSync(process.env.GITHUB_OUTPUT, `matrix=${out}\n`);
+            console.log("Planned chunks:", out);
+          '
+
   render-chunk:
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
       fail-fast: true
-      matrix:
-        include:
-          - part: 1
-            frames: "0-472"
-          - part: 2
-            frames: "473-945"
-          - part: 3
-            frames: "946-1418"
-          - part: 4
-            frames: "1419-1890"
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 20
 
-      - name: Clone cartoon-shorts-kit and extract bundle
+      - name: Download bundle from Google Drive and clone kit
         run: |
+          curl -fSL "https://drive.google.com/uc?export=download&id=${{ inputs.drive_file_id }}" -o bundle.zip
+          unzip -t bundle.zip >/dev/null
           git clone --depth 1 https://github.com/WinkLore/cartoon-shorts-kit.git my-shorts
-          unzip -o glass_drop_github_bundle.zip -d my-shorts
+          unzip -o bundle.zip -d my-shorts
 
       - name: Install dependencies and fetch CC0 assets
         working-directory: my-shorts
@@ -45,14 +85,16 @@ jobs:
         if: matrix.part == 1
         working-directory: my-shorts
         run: |
-          npx esbuild shorts/glass_drop/checks.ts --bundle --platform=node --outfile=out/gd_checks.cjs --log-level=error
-          node out/gd_checks.cjs
+          if [ -f "shorts/${{ inputs.short_slug }}/checks.ts" ]; then
+            npx esbuild "shorts/${{ inputs.short_slug }}/checks.ts" --bundle --platform=node --outfile=out/checks.cjs --log-level=error
+            node out/checks.cjs
+          fi
 
       - name: Render chunk ${{ matrix.part }}/4 (frames ${{ matrix.frames }})
         working-directory: my-shorts
         run: |
           mkdir -p out
-          npx remotion render shorts/glass_drop/index.ts GlassDrop "out/part_${{ matrix.part }}.mp4" \
+          npx remotion render "shorts/${{ inputs.short_slug }}/index.ts" "${{ inputs.composition_id }}" "out/part_${{ matrix.part }}.mp4" \
             --frames=${{ matrix.frames }} \
             --scale=1 \
             --crf=16 \
@@ -75,13 +117,15 @@ jobs:
     timeout-minutes: 20
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
-      - name: Extract pre-mixed audio track
+      - name: Download pre-mixed audio track from Google Drive bundle
         run: |
           mkdir -p chunks
-          unzip -j -o glass_drop_github_bundle.zip "shorts/glass_drop/mix_en.m4a" -d chunks
+          curl -fSL "https://drive.google.com/uc?export=download&id=${{ inputs.drive_file_id }}" -o bundle.zip
+          unzip -j -o bundle.zip "shorts/${{ inputs.short_slug }}/${{ inputs.audio_file }}" -d chunks
+          mv "chunks/${{ inputs.audio_file }}" chunks/audio.m4a
 
       - name: Download rendered chunks
         uses: actions/download-artifact@v4
@@ -90,22 +134,22 @@ jobs:
           path: chunks
           merge-multiple: true
 
-      - name: Stitch all 4 chunks and mux -14.5 LUFS audio
+      - name: Stitch all 4 chunks and mux audio
         working-directory: chunks
         run: |
           printf "file 'part_1.mp4'\nfile 'part_2.mp4'\nfile 'part_3.mp4'\nfile 'part_4.mp4'\n" > list.txt
           ffmpeg -y \
             -f concat -safe 0 -i list.txt \
-            -i mix_en.m4a \
+            -i audio.m4a \
             -map 0:v:0 -map 1:a:0 \
             -c:v copy -c:a copy \
             -movflags +faststart -shortest \
-            glass_drop_en_1080.mp4
-          ls -lh glass_drop_en_1080.mp4
+            "${{ inputs.short_slug }}_1080.mp4"
+          ls -lh "${{ inputs.short_slug }}_1080.mp4"
 
       - name: Upload finished Full HD Short MP4
         uses: actions/upload-artifact@v4
         with:
-          name: glass-drop-1080p-short
-          path: chunks/glass_drop_en_1080.mp4
+          name: ${{ inputs.short_slug }}-1080p-short
+          path: chunks/${{ inputs.short_slug }}_1080.mp4
           retention-days: 14
