@@ -28,7 +28,7 @@ jobs:
           FILE_PATH=$(find out -name "*.mp4" | head -n 1)
           FILENAME="glass_drop_v2_1080.mp4"
           CLEAN_URL=$(printf '%s' "$GDRIVE_UPLOAD_URL" | grep -ioE 'https://[^])"[:space:]]+' | head -n 1 | sed 's/^https:/https:/I')
-          CLEAN_KEY=$(printf '%s' "$GDRIVE_UPLOAD_KEY" | tr -d '[:space:]`"\x27')
+          CLEAN_KEY=$(printf '%s' "$GDRIVE_UPLOAD_KEY" | tr -d '[:space:]')
           if [[ "$CLEAN_URL" != https://* && "$CLEAN_KEY" == https://* ]]; then
             TMP="$CLEAN_URL"; CLEAN_URL="$CLEAN_KEY"; CLEAN_KEY="$TMP"
           fi
