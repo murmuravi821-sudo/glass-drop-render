@@ -1,0 +1,68 @@
+name: Render Glass Drop Short (Full HD 1080x1920 30fps)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Clone cartoon-shorts-kit and extract bundle
+        run: |
+          git clone --depth 1 https://github.com/WinkLore/cartoon-shorts-kit.git my-shorts
+          unzip -o glass_drop_github_bundle.zip -d my-shorts
+
+      - name: Install dependencies and fetch CC0 assets
+        working-directory: my-shorts
+        run: |
+          npm install
+          npm run fetch-assets
+          npx remotion browser ensure
+
+      - name: Verify TypeScript and camera/contact checks
+        working-directory: my-shorts
+        run: |
+          npx esbuild shorts/glass_drop/checks.ts --bundle --platform=node --outfile=out/gd_checks.cjs --log-level=error
+          node out/gd_checks.cjs
+
+      - name: Render Full HD 1080x1920 30fps (all 1,891 animated frames)
+        working-directory: my-shorts
+        run: |
+          mkdir -p out
+          npx remotion render shorts/glass_drop/index.ts GlassDrop out/glass_drop_en_1080_silent.mp4 \
+            --scale=1 \
+            --crf=16 \
+            --image-format=jpeg \
+            --jpeg-quality=95 \
+            --gl=swangle \
+            --concurrency=4 \
+            --timeout=120000
+
+      - name: Mux pre-mixed -14.5 LUFS audio track
+        working-directory: my-shorts
+        run: |
+          ffmpeg -y \
+            -i out/glass_drop_en_1080_silent.mp4 \
+            -i shorts/glass_drop/mix_en.m4a \
+            -map 0:v:0 -map 1:a:0 \
+            -c:v copy -c:a copy \
+            -movflags +faststart -shortest \
+            out/glass_drop_en_1080.mp4
+          ls -lh out/glass_drop_en_1080.mp4
+
+      - name: Upload finished Full HD Short MP4
+        uses: actions/upload-artifact@v4
+        with:
+          name: glass-drop-1080p-short
+          path: my-shorts/out/glass_drop_en_1080.mp4
+          retention-days: 14
