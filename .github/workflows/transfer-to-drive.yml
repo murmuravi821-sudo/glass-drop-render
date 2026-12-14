@@ -1,18 +1,18 @@
-name: Transfer Run #7 MP4 to Google Drive
+name: Transfer Run 7 MP4 to Google Drive
 
 on:
   workflow_dispatch:
-  
+
 permissions:
   actions: read
- contents: read
-   
+  contents: read
+
 jobs:
   transfer:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Download glass_drop-1080p-short from Run #7
+      - name: Download glass_drop-1080p-short from Run 7
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -20,16 +20,14 @@ jobs:
           gh run download 49379983994 -R murmuravi821-sudo/glass-drop-render -n glass_drop-1080p-short -D out
           ls -lh out/
 
-      - name: Upload glass_drop_1080.mp4 to Google Drive (Rendered Shorts)
+      - name: Upload glass_drop_v2_1080.mp4 to Google Drive
         env:
           GDRIVE_UPLOAD_URL: ${{ secrets.GDRIVE_UPLOAD_URL }}
           GDRIVE_UPLOAD_KEY: ${{ secrets.GDRIVE_UPLOAD_KEY }}
         run: |
           FILE_PATH=$(find out -name "*.mp4" | head -n 1)
           FILENAME="glass_drop_v2_1080.mp4"
-          RESP=$(curl -sL -H "Content-Type: application/json" \
-            --data "{\"key\":\"$GDRIVE_UPLOAD_KEY\",\"filename\":\"$FILENAME\",\"mimeType\":\"video/mp4\"}" \
-            "$GDRIVE_UPLOAD_URL")
+          RESP=$(curl -sL -H "Content-Type: application/json" --data "{\"key\":\"$GDRIVE_UPLOAD_KEY\",\"filename\":\"$FILENAME\",\"mimeType\":\"video/mp4\"}" "$GDRIVE_UPLOAD_URL")
           UPLOAD_URL=$(echo "$RESP" | node -e 'const d = JSON.parse(require("fs").readFileSync(0,"utf8")); if (!d.uploadUrl) { console.error("Apps Script response:", d); process.exit(1); } console.log(d.uploadUrl);')
           curl -fSL -X PUT -H "Content-Type: video/mp4" --upload-file "$FILE_PATH" "$UPLOAD_URL" | head -c 300
           echo "Transferred $FILENAME to Google Drive!"
