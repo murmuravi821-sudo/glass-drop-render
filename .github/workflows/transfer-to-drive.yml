@@ -27,8 +27,16 @@ jobs:
         run: |
           FILE_PATH=$(find out -name "*.mp4" | head -n 1)
           FILENAME="glass_drop_v2_1080.mp4"
-          CLEAN_URL=$(printf '%s' "$GDRIVE_UPLOAD_URL" | tr -d '[:space:]' | sed 's/^https:/https:/I')
-          CLEAN_KEY=$(printf '%s' "$GDRIVE_UPLOAD_KEY" | tr -d '[:space:]')
+          CLEAN_URL=$(printf '%s' "$GDRIVE_UPLOAD_URL" | tr -d '[:space:]`"\x27' | sed 's/^https:/https:/I')
+          CLEAN_KEY=$(printf '%s' "$GDRIVE_UPLOAD_KEY" | tr -d '[:space:]`"\x27')
+          if [[ "$CLEAN_URL" != https://* && "$CLEAN_KEY" == https://* ]]; then
+            TMP="$CLEAN_URL"; CLEAN_URL="$CLEAN_KEY"; CLEAN_KEY="$TMP"
+          fi
+          echo "File: $FILE_PATH, URL len: ${#CLEAN_URL}, KEY len: ${#CLEAN_KEY}"
+          if [[ "$CLEAN_URL" != https://* ]]; then
+            echo "ERROR: GDRIVE_UPLOAD_URL does not start with https:// (starts with: ${CLEAN_URL:0:12})"
+            exit 1
+          fi
           RESP=$(curl -sL -H "Content-Type: application/json" --data "{\"key\":\"$CLEAN_KEY\",\"filename\":\"$FILENAME\",\"mimeType\":\"video/mp4\"}" "$CLEAN_URL")
           UPLOAD_URL=$(echo "$RESP" | node -e 'const raw = require("fs").readFileSync(0,"utf8"); try { const d = JSON.parse(raw); if (!d.uploadUrl) { console.error("Apps Script JSON:", d); process.exit(1); } console.log(d.uploadUrl); } catch (e) { console.error("Non-JSON response:", raw.slice(0, 400)); process.exit(1); }')
           curl -fSL -X PUT -H "Content-Type: video/mp4" --upload-file "$FILE_PATH" "$UPLOAD_URL" | head -c 300
