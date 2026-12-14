@@ -27,7 +27,9 @@ jobs:
         run: |
           FILE_PATH=$(find out -name "*.mp4" | head -n 1)
           FILENAME="glass_drop_v2_1080.mp4"
-          RESP=$(curl -sL -H "Content-Type: application/json" --data "{\"key\":\"$GDRIVE_UPLOAD_KEY\",\"filename\":\"$FILENAME\",\"mimeType\":\"video/mp4\"}" "$GDRIVE_UPLOAD_URL")
-          UPLOAD_URL=$(echo "$RESP" | node -e 'const d = JSON.parse(require("fs").readFileSync(0,"utf8")); if (!d.uploadUrl) { console.error("Apps Script response:", d); process.exit(1); } console.log(d.uploadUrl);')
+          CLEAN_URL=$(printf '%s' "$GDRIVE_UPLOAD_URL" | tr -d '[:space:]' | sed 's/^https:/https:/I')
+          CLEAN_KEY=$(printf '%s' "$GDRIVE_UPLOAD_KEY" | tr -d '[:space:]')
+          RESP=$(curl -sL -H "Content-Type: application/json" --data "{\"key\":\"$CLEAN_KEY\",\"filename\":\"$FILENAME\",\"mimeType\":\"video/mp4\"}" "$CLEAN_URL")
+          UPLOAD_URL=$(echo "$RESP" | node -e 'const raw = require("fs").readFileSync(0,"utf8"); try { const d = JSON.parse(raw); if (!d.uploadUrl) { console.error("Apps Script JSON:", d); process.exit(1); } console.log(d.uploadUrl); } catch (e) { console.error("Non-JSON response:", raw.slice(0, 400)); process.exit(1); }')
           curl -fSL -X PUT -H "Content-Type: video/mp4" --upload-file "$FILE_PATH" "$UPLOAD_URL" | head -c 300
           echo "Transferred $FILENAME to Google Drive!"
