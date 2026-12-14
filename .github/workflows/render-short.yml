@@ -162,7 +162,7 @@ jobs:
         working-directory: chunks
         run: |
          CLEAN_URL=$(printf '%s' "$GDRIVE_UPLOAD_URL" | grep -ioE 'https://[^])"[:space:]]+' | head -n 1 | sed 's/^https:/https:/I')
-         CLEAN_KEY=$(printf '%s' "$GDRIVE_UPLOAD_KEY" | tr -d '[:space:]`"\x27')
+         CLEAN_KEY=$(printf '%s' "$GDRIVE_UPLOAD_KEY" | tr -d '[:space:]')
          RESP=$(curl -sL -H "Content-Type: application/json" --data "{\"key\":\"$CLEAN_KEY\",\"filename\":\"$FILENAME\",\"mimeType\":\"video/mp4\"}" "$CLEAN_URL")
             UPLOAD_URL=$(echo "$RESP" | node -e 'const d = JSON.parse(require("fs").readFileSync(0,"utf8")); if (!d.uploadUrl) { console.error("Apps Script response:", d); process.exit(1); } console.log(d.uploadUrl);')
             curl -fSL -X PUT -H "Content-Type: video/mp4" --upload-file "$FILENAME" "$UPLOAD_URL" | head -c 300
