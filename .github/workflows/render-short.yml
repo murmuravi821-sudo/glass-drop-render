@@ -41,7 +41,7 @@ jobs:
         run: |
           node -e '
             const total = parseInt(process.env.TOTAL_FRAMES, 10);
-            const n = 8;
+            const n = 20;
             const chunks = [];
             for (let i = 0; i < n; i++) {
               const start = Math.floor((i * total) / n);
@@ -137,7 +137,7 @@ jobs:
       - name: Stitch all 4 chunks and mux audio
         working-directory: chunks
         run: |
-          for i in 1 2 3 4 5 6 7 8; do echo "file 'part_${i}.mp4'"; done > list.txt
+          for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do echo "file 'part_${i}.mp4'"; done > list.txt
           ffmpeg -y \
             -f concat -safe 0 -i list.txt \
             -i audio.m4a \
