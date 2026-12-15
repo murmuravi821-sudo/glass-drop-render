@@ -1,1 +1,86 @@
+name: Merge From Run
 
+on:
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: "Workflow run ID to download chunk artifacts from"
+        required: true
+        type: string
+      audio_drive_id:
+        description: "Google Drive File ID of the bundle .zip containing the audio"
+        required: true
+        type: string
+      short_slug:
+        description: "Short folder name under shorts/ (e.g. broughton_bridge)"
+        required: true
+        type: string
+      audio_file:
+        description: "Pre-mixed audio filename in shorts/<slug>/ (e.g. mix_en.m4a)"
+        required: true
+        default: "mix_en.m4a"
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Download chunk artifacts from source run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p chunks
+          gh run download "${{ inputs.source_run_id }}" -R "${{ github.repository }}" -D chunks -p "chunk-*"
+          find chunks -mindepth 2 -type f -name "part_*.mp4" -exec mv -t chunks {} +
+          ls -lh chunks
+
+      - name: Download pre-mixed audio track from Google Drive bundle
+        run: |
+          mkdir -p chunks
+          curl -fSL "https://drive.google.com/uc?export=download&id=${{ inputs.audio_drive_id }}" -o bundle.zip
+          unzip -j -o bundle.zip "shorts/${{ inputs.short_slug }}/${{ inputs.audio_file }}" -d chunks
+          mv "chunks/${{ inputs.audio_file }}" chunks/audio.m4a
+
+      - name: Stitch all 8 chunks and mux audio
+        working-directory: chunks
+        run: |
+          for i in 1 2 3 4 5 6 7 8; do echo "file 'part_${i}.mp4'"; done > list.txt
+          ffmpeg -y \
+            -f concat -safe 0 -i list.txt \
+            -i audio.m4a \
+            -map 0:v:0 -map 1:a:0 \
+            -c:v copy -c:a copy \
+            -movflags +faststart -shortest \
+            "${{ inputs.short_slug }}_1080.mp4"
+          ls -lh "${{ inputs.short_slug }}_1080.mp4"
+
+      - name: Upload finished Full HD Short MP4
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.short_slug }}-1080p-short
+          path: chunks/${{ inputs.short_slug }}_1080.mp4
+          retention-days: 14
+
+      - name: Auto-upload finished MP4 to Google Drive (Rendered Shorts)
+        env:
+          GDRIVE_UPLOAD_URL: ${{ secrets.GDRIVE_UPLOAD_URL }}
+          GDRIVE_UPLOAD_KEY: ${{ secrets.GDRIVE_UPLOAD_KEY }}
+          FILENAME: ${{ inputs.short_slug }}_1080.mp4
+        working-directory: chunks
+        run: |
+          if [ -z "$GDRIVE_UPLOAD_URL" ]; then echo "GDRIVE_UPLOAD_URL not set, skipping upload"; exit 0; fi
+          CLEAN_URL=$(printf '%s' "$GDRIVE_UPLOAD_URL" | grep -ioE 'https://[^])"[:space:]]+' | head -n 1 | sed 's/^https:/https:/I')
+          CLEAN_KEY=$(printf '%s' "$GDRIVE_UPLOAD_KEY" | tr -d '[:space:]')
+          RESP=$(curl -sL -H "Content-Type: application/json" --data "{\"key\":\"$CLEAN_KEY\",\"filename\":\"$FILENAME\",\"mimeType\":\"video/mp4\"}" "$CLEAN_URL")
+          UPLOAD_URL=$(echo "$RESP" | node -e 'const d = JSON.parse(require("fs").readFileSync(0,"utf8")); if (!d.uploadUrl) { console.error("Apps Script response:", d); process.exit(1); } console.log(d.uploadUrl);')
+          curl -fSL -X PUT -H "Content-Type: video/mp4" --upload-file "$FILENAME" "$UPLOAD_URL" | head -c 300
+          echo "Uploaded $FILENAME to Google Drive Rendered Shorts!"
