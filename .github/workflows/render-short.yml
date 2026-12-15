@@ -160,7 +160,7 @@ jobs:
           FILENAME: ${{ inputs.short_slug }}_1080.mp4
         working-directory: chunks
         run: | 
-        if [ -z "$GDRIVE_UPLOAD_URL" ]; then echo "GDRIVE_UPLOAD_URL not set, skipping upload"; exit 0; fi
+         if [ -z "$GDRIVE_UPLOAD_URL" ]; then echo "GDRIVE_UPLOAD_URL not set, skipping upload"; exit 0; fi
          CLEAN_URL=$(printf '%s' "$GDRIVE_UPLOAD_URL" | grep -ioE 'https://[^])"[:space:]]+' | head -n 1 | sed 's/^https:/https:/I')
          CLEAN_KEY=$(printf '%s' "$GDRIVE_UPLOAD_KEY" | tr -d '[:space:]')
          RESP=$(curl -sL -H "Content-Type: application/json" --data "{\"key\":\"$CLEAN_KEY\",\"filename\":\"$FILENAME\",\"mimeType\":\"video/mp4\"}" "$CLEAN_URL")
