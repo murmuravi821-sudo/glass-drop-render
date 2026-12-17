@@ -186,12 +186,14 @@ jobs:
           retention-days: 14
 
       - name: Auto-upload to Google Drive Rendered Shorts
-        if: ${{ secrets.GDRIVE_UPLOAD_URL != '' }}
         env:
+          GDRIVE_UPLOAD_URL: ${{ secrets.GDRIVE_UPLOAD_URL }}
+          GDRIVE_UPLOAD_KEY: ${{ secrets.GDRIVE_UPLOAD_KEY }}
           UPLOAD_URL: ${{ secrets.GDRIVE_UPLOAD_URL }}
           UPLOAD_KEY: ${{ secrets.GDRIVE_UPLOAD_KEY }}
           OUT_FILE: ${{ inputs.short_slug }}_1080.mp4
         run: |
+          if [ -n "$GDRIVE_UPLOAD_URL" ]; then
           python3 - << 'EOF'
           import base64, json, os, urllib.request
           fn = os.environ["OUT_FILE"]
@@ -212,3 +214,5 @@ jobs:
           with urllib.request.urlopen(req, timeout=300) as resp:
               print("Drive upload response:", resp.read().decode("utf-8")[:300])
           EOF
+          fi
+          
