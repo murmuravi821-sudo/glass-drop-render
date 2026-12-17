@@ -1,0 +1,214 @@
+name: Render Hybrid Short (Blender Cycles World + Existing Kit Characters)
+
+on:
+  workflow_dispatch:
+    inputs:
+      drive_file_id:
+        description: 'Google Drive File ID of hybrid project bundle zip'
+        required: true
+        type: string
+      short_slug:
+        description: 'Short folder slug (e.g. my_next_short)'
+        required: true
+        type: string
+      composition_id:
+        description: 'Remotion transparent character+caption Composition ID'
+        required: true
+        type: string
+      audio_file:
+        description: 'Audio filename inside shorts/<slug>/'
+        required: false
+        default: 'mix_en.m4a'
+        type: string
+      total_frames:
+        description: 'Total frames at 30fps'
+        required: true
+        type: string
+
+jobs:
+  # STAGE 1: 20 Parallel Runners render 100% grain-free Blender 4.2 LTS Cycles 3D World (AgX + OIDN + Optical Bokeh)
+  render-blender-world:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - name: Install Blender 4.2.3 LTS & deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libx11-6 libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libglu1-mesa libxkbcommon0 libsm6 unzip
+          pip install -q gdown
+          curl -fsSL https://download.blender.org/release/Blender4.2/blender-4.2.3-linux-x64.tar.xz -o blender.tar.xz
+          tar -xf blender.tar.xz
+          mv blender-4.2.3-linux-x64 blender
+
+      - name: Download project bundle from Drive
+        run: |
+          gdown "https://drive.google.com/uc?id=${{ inputs.drive_file_id }}" -O bundle.zip
+          mkdir -p work
+          unzip -o bundle.zip -d work
+
+      - name: Render Blender Cycles world chunk
+        run: |
+          TOTAL=${{ inputs.total_frames }}
+          CHUNK=${{ matrix.chunk }}
+          PER=$(( (TOTAL + 19) / 20 ))
+          START=$(( CHUNK * PER + 1 ))
+          END=$(( (CHUNK + 1) * PER ))
+          if [ $END -gt $TOTAL ]; then END=$TOTAL; fi
+          if [ $START -le $TOTAL ]; then
+            ./blender/blender -b --python work/shorts/${{ inputs.short_slug }}/blender_world.py -- \
+              --start $START --end $END \
+              --outdir world_frames \
+              --assets work/public/${{ inputs.short_slug }} \
+              --camera work/shorts/${{ inputs.short_slug }}/camera_track.json
+          fi
+
+      - name: Upload world chunk frames
+        uses: actions/upload-artifact@v4
+        with:
+          name: world-chunk-${{ matrix.chunk }}
+          path: world_frames/*.png
+          retention-days: 2
+
+  # STAGE 2: 20 Parallel Runners render ONLY your exact existing kit/character + captions + CTA on transparent RGBA
+  render-remotion-chars:
+    needs: render-blender-world
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: my-shorts/package-lock.json
+
+      - name: Install deps & download bundle
+        run: |
+          pip install -q gdown
+          cd my-shorts && npm ci
+          gdown "https://drive.google.com/uc?id=${{ inputs.drive_file_id }}" -O bundle.zip
+          unzip -o bundle.zip -d .
+
+      - name: Render transparent character & caption chunk
+        run: |
+          TOTAL=${{ inputs.total_frames }}
+          CHUNK=${{ matrix.chunk }}
+          PER=$(( (TOTAL + 19) / 20 ))
+          START=$(( CHUNK * PER ))
+          END=$(( (CHUNK + 1) * PER - 1 ))
+          if [ $END -ge $TOTAL ]; then END=$(( TOTAL - 1 )); fi
+          if [ $START -lt $TOTAL ]; then
+            cd my-shorts
+            npx remotion render shorts/${{ inputs.short_slug }}/index.ts ${{ inputs.composition_id }} ../char_frames \
+              --sequence --image-format=png --frames=${START}-${END} --gl=swangle --concurrency=2
+          fi
+
+      - name: Upload character chunk frames
+        uses: actions/upload-artifact@v4
+        with:
+          name: char-chunk-${{ matrix.chunk }}
+          path: char_frames/*.png
+          retention-days: 2
+
+  # STAGE 3: Composite Characters over Blender Cycles World + Mux Audio + Auto-Upload to Drive
+  composite-and-upload:
+    needs: [render-blender-world, render-remotion-chars]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install ffmpeg & gdown
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg unzip
+          pip install -q gdown
+
+      - name: Download bundle audio
+        run: |
+          gdown "https://drive.google.com/uc?id=${{ inputs.drive_file_id }}" -O bundle.zip
+          mkdir -p work
+          unzip -o bundle.zip -d work
+
+      - name: Download all world & character frames
+        uses: actions/download-artifact@v4
+        with:
+          pattern: world-chunk-*
+          path: all_world
+          merge-multiple: true
+
+      - name: Download all character frames
+        uses: actions/download-artifact@v4
+        with:
+          pattern: char-chunk-*
+          path: all_chars
+          merge-multiple: true
+
+      - name: Composite hybrid 1080x1920 MP4 + mux audio
+        run: |
+          python3 - << 'EOF'
+          import glob, os, shutil
+          w_files = sorted(glob.glob("all_world/*.png"))
+          c_files = sorted(glob.glob("all_chars/*.png"))
+          os.makedirs("seq_w", exist_ok=True)
+          os.makedirs("seq_c", exist_ok=True)
+          for i, f in enumerate(w_files, 1):
+              shutil.copy2(f, f"seq_w/{i:05d}.png")
+          for i, f in enumerate(c_files, 1):
+              shutil.copy2(f, f"seq_c/{i:05d}.png")
+          print(f"Aligned {len(w_files)} world frames and {len(c_files)} character frames")
+          EOF
+          AUDIO="work/shorts/${{ inputs.short_slug }}/${{ inputs.audio_file }}"
+          OUT="${{ inputs.short_slug }}_1080.mp4"
+          if [ -f "$AUDIO" ]; then
+            ffmpeg -y -framerate 30 -i seq_w/%05d.png -framerate 30 -i seq_c/%05d.png -i "$AUDIO" \
+              -filter_complex "[0:v][1:v]overlay=0:0:format=auto[v]" \
+              -map "[v]" -map 2:a:0 \
+              -c:v libx264 -preset slow -crf 18 -pix_fmt yuv420p -c:a aac -b:a 192k -shortest -movflags +faststart \
+              "$OUT"
+          else
+            ffmpeg -y -framerate 30 -i seq_w/%05d.png -framerate 30 -i seq_c/%05d.png \
+              -filter_complex "[0:v][1:v]overlay=0:0:format=auto[v]" \
+              -map "[v]" \
+              -c:v libx264 -preset slow -crf 18 -pix_fmt yuv420p -movflags +faststart \
+              "$OUT"
+          fi
+          ls -lh "$OUT"
+
+      - name: Upload final MP4 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.short_slug }}_1080
+          path: ${{ inputs.short_slug }}_1080.mp4
+          retention-days: 14
+
+      - name: Auto-upload to Google Drive Rendered Shorts
+        if: ${{ secrets.GDRIVE_UPLOAD_URL != '' }}
+        env:
+          UPLOAD_URL: ${{ secrets.GDRIVE_UPLOAD_URL }}
+          UPLOAD_KEY: ${{ secrets.GDRIVE_UPLOAD_KEY }}
+          OUT_FILE: ${{ inputs.short_slug }}_1080.mp4
+        run: |
+          python3 - << 'EOF'
+          import base64, json, os, urllib.request
+          fn = os.environ["OUT_FILE"]
+          with open(fn, "rb") as f:
+              b64 = base64.b64encode(f.read()).decode("ascii")
+          payload = json.dumps({
+              "key": os.environ["UPLOAD_KEY"],
+              "filename": fn,
+              "mimeType": "video/mp4",
+              "data": b64,
+          }).encode("utf-8")
+          req = urllib.request.Request(
+              os.environ["UPLOAD_URL"],
+              data=payload,
+              headers={"Content-Type": "application/json"},
+              method="POST",
+          )
+          with urllib.request.urlopen(req, timeout=300) as resp:
+              print("Drive upload response:", resp.read().decode("utf-8")[:300])
+          EOF
