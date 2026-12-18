@@ -181,9 +181,10 @@ jobs:
       - name: Composite hybrid 1080x1920 MP4 + mux audio
         run: |
           python3 - << 'EOF'
-          import glob, os, shutil
-          w_files = sorted(glob.glob("all_world/*.png"))
-          c_files = sorted(glob.glob("all_chars/*.png"))
+          import glob, os, re, shutil
+          num_key = lambda p: int(re.search(r'(\d+)', os.path.basename(p)).group(1))
+          w_files = sorted(glob.glob("all_world/*.png"), key=num_key)
+          c_files = sorted(glob.glob("all_chars/*.png"), key=num_key)
           os.makedirs("seq_w", exist_ok=True)
           os.makedirs("seq_c", exist_ok=True)
           for i, f in enumerate(w_files, 1):
@@ -226,7 +227,7 @@ jobs:
         run: |
           if [ -n "$GDRIVE_UPLOAD_URL" ]; then
           python3 - << 'EOF'
-          import base64, json, os, urllib.request
+          import base64, json, os, re, urllib.request
           fn = os.environ["OUT_FILE"]
           with open(fn, "rb") as f:
               b64 = base64.b64encode(f.read()).decode("ascii")
@@ -236,8 +237,10 @@ jobs:
               "mimeType": "video/mp4",
               "data": b64,
           }).encode("utf-8")
+          m = re.search(r'https?://[^\s\)\]\'"<>]+', os.environ["UPLOAD_URL"])
+          upload_url = m.group(0) if m else os.environ["UPLOAD_URL"].strip()
           req = urllib.request.Request(
-              os.environ["UPLOAD_URL"],
+              upload_url,
               data=payload,
               headers={"Content-Type": "application/json"},
               method="POST",
