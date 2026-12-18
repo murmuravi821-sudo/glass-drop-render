@@ -109,11 +109,13 @@ jobs:
 
       - name: Install deps & download bundle
         run: |
+          unzip -q -o glass_drop_github_bundle.zip -d .
+          if [ -d my-shorts ] && [ ! -f package.json ]; then cp -a my-shorts/. .; fi
           pip install -q gdown
-          npm install
           gdown "https://drive.google.com/uc?id=${{ inputs.drive_file_id }}" -O bundle.zip
-          unzip -o bundle.zip -d .
-
+          unzip -q -o bundle.zip -d .
+          npm install --no-audit --no-fund
+          
       - name: Render transparent character & caption chunk
         run: |
           TOTAL=${{ inputs.total_frames }}
